@@ -203,37 +203,46 @@ set(CREATE_DOTCONFIG_SCRIPT ${CMAKE_CURRENT_BINARY_DIR}/build/create_dotconfig.c
 # Create build directory during configure phase
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/build)
 
-set(VENV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.no_os_venv")
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
-  set(VENV_PYTHON_EXE "${VENV_DIR}/Scripts/python.exe")
+# Set VENV_PYTHON_EXE to use an existing Python that already provides the
+# packages in tools/scripts/requirements.txt; no venv is created and pip is not
+# run, so the build needs no network access.
+if(VENV_PYTHON_EXE)
+  no_os_require_path("${VENV_PYTHON_EXE}"
+    "VENV_PYTHON_EXE does not exist: ${VENV_PYTHON_EXE}")
+  message(STATUS "Using existing Python: ${VENV_PYTHON_EXE}")
 else()
-  set(VENV_PYTHON_EXE "${VENV_DIR}/bin/python3")
-endif()
+  set(VENV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.no_os_venv")
+  if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+    set(VENV_PYTHON_EXE "${VENV_DIR}/Scripts/python.exe")
+  else()
+    set(VENV_PYTHON_EXE "${VENV_DIR}/bin/python3")
+  endif()
 
-set(REQS_FILE "${NO_OS_DIR}/tools/scripts/requirements.txt")
-set(REQS_STAMP "${VENV_DIR}/.requirements.sha256")
+  set(REQS_FILE "${NO_OS_DIR}/tools/scripts/requirements.txt")
+  set(REQS_STAMP "${VENV_DIR}/.requirements.sha256")
 
-if(NOT EXISTS "${VENV_PYTHON_EXE}")
-  message(STATUS "Creating Python virtual environment in ${VENV_DIR}")
-  no_os_run_checked(
-    WHAT "creating the Python virtual environment in ${VENV_DIR}"
-    COMMAND ${Python3_EXECUTABLE} -m venv ${VENV_DIR})
-endif()
+  if(NOT EXISTS "${VENV_PYTHON_EXE}")
+    message(STATUS "Creating Python virtual environment in ${VENV_DIR}")
+    no_os_run_checked(
+      WHAT "creating the Python virtual environment in ${VENV_DIR}"
+      COMMAND ${Python3_EXECUTABLE} -m venv ${VENV_DIR})
+  endif()
 
-# (Re)install the requirements whenever requirements.txt changes, not only
-# when the venv is created, so existing checkouts pick up new dependencies.
-file(SHA256 "${REQS_FILE}" _reqs_hash)
-set(_reqs_installed_hash "")
-if(EXISTS "${REQS_STAMP}")
-  file(READ "${REQS_STAMP}" _reqs_installed_hash)
-  string(STRIP "${_reqs_installed_hash}" _reqs_installed_hash)
-endif()
-if(NOT _reqs_hash STREQUAL _reqs_installed_hash)
-  message(STATUS "Installing Python dependencies from ${REQS_FILE}")
-  no_os_run_checked(
-    WHAT "installing Python dependencies from ${REQS_FILE}"
-    COMMAND ${VENV_PYTHON_EXE} -m pip install -r ${REQS_FILE})
-  file(WRITE "${REQS_STAMP}" "${_reqs_hash}\n")
+  # (Re)install the requirements whenever requirements.txt changes, not only
+  # when the venv is created, so existing checkouts pick up new dependencies.
+  file(SHA256 "${REQS_FILE}" _reqs_hash)
+  set(_reqs_installed_hash "")
+  if(EXISTS "${REQS_STAMP}")
+    file(READ "${REQS_STAMP}" _reqs_installed_hash)
+    string(STRIP "${_reqs_installed_hash}" _reqs_installed_hash)
+  endif()
+  if(NOT _reqs_hash STREQUAL _reqs_installed_hash)
+    message(STATUS "Installing Python dependencies from ${REQS_FILE}")
+    no_os_run_checked(
+      WHAT "installing Python dependencies from ${REQS_FILE}"
+      COMMAND ${VENV_PYTHON_EXE} -m pip install -r ${REQS_FILE})
+    file(WRITE "${REQS_STAMP}" "${_reqs_hash}\n")
+  endif()
 endif()
 
 if(NOT ${NATIVE_BUILD})
