@@ -54,6 +54,7 @@ struct hmc7044_dev {
 	bool		high_performance_mode_clock_dist_en;
 	bool		rf_reseeder_en;
 	unsigned int	sync_pin_mode;
+	bool		sync_polarity_neg_en;
 	uint32_t	pulse_gen_mode;
 	uint32_t	in_buf_mode[5];
 	uint32_t	gpi_ctrl[4];
@@ -97,6 +98,8 @@ struct hmc7044_init_param {
 	uint32_t	jesd204_desired_sysref_frequency_hz;
 	bool		jdev_skip_sysref_freq_calc;
 	unsigned int	sync_pin_mode;
+	/* Invert SYNC; on HMC7044 this requires clkin0_rfsync_en */
+	bool		sync_polarity_neg_en;
 	uint32_t	pulse_gen_mode;
 	uint32_t	in_buf_mode[5];
 	uint32_t	gpi_ctrl[4];

@@ -681,7 +681,10 @@ static int32_t hmc7044_setup(struct hmc7044_dev *dev)
 		if (ret)
 			return ret;
 
-		ret = hmc7044_write(dev, HMC7044_REG_SYNC, HMC7044_SYNC_RETIME);
+		ret = hmc7044_write(dev, HMC7044_REG_SYNC,
+				    HMC7044_SYNC_RETIME |
+				    (dev->sync_polarity_neg_en ?
+				     HMC7044_SYNC_POLARITY : 0));
 		if (ret)
 			return ret;
 	} else {
@@ -694,6 +697,16 @@ static int32_t hmc7044_setup(struct hmc7044_dev *dev)
 				    HMC7044_PLL1_EN);
 		if (ret)
 			return ret;
+
+		/* Keep the reset value (0x06) of the other SYNC bits */
+		if (dev->sync_polarity_neg_en) {
+			ret = hmc7044_write(dev, HMC7044_REG_SYNC,
+					    HMC7044_SYNC_RETIME |
+					    HMC7044_SYNC_THROUGH_PLL2 |
+					    HMC7044_SYNC_POLARITY);
+			if (ret)
+				return ret;
+		}
 	}
 
 	/* Program the dividers */
@@ -945,6 +958,11 @@ static int32_t hmc7043_setup(struct hmc7044_dev *dev)
 	hmc7044_write(dev, HMC7044_REG_EN_CTRL_0,
 		      (dev->rf_reseeder_en ? HMC7044_RF_RESEEDER_EN : 0) |
 		      HMC7044_SYSREF_TIMER_EN);
+
+	/* Keep the reset value (0x04) of the other SYNC bits */
+	if (dev->sync_polarity_neg_en)
+		hmc7044_write(dev, HMC7044_REG_SYNC,
+			      HMC7044_SYNC_RETIME | HMC7044_SYNC_POLARITY);
 
 	/* Program the SYSREF timer */
 
@@ -1453,6 +1471,11 @@ int32_t hmc7044_init(struct hmc7044_dev **device,
 		"clock_10", "clock_11", "clock_12", "clock_13"
 	};
 
+	/* The SYNC polarity must be positive unless CLKIN0 is the SYNC input */
+	if (init_param->sync_polarity_neg_en && !init_param->is_hmc7043 &&
+	    !init_param->clkin0_rfsync_en)
+		return -EINVAL;
+
 	dev = (struct hmc7044_dev *)no_os_calloc(1, sizeof(*dev));
 	if (!dev)
 		return -1;
@@ -1523,6 +1546,7 @@ int32_t hmc7044_init(struct hmc7044_dev **device,
 		init_param->high_performance_mode_clock_dist_en;
 	dev->rf_reseeder_en = !init_param->rf_reseeder_disable;
 	dev->sync_pin_mode = init_param->sync_pin_mode;
+	dev->sync_polarity_neg_en = init_param->sync_polarity_neg_en;
 	dev->pulse_gen_mode = init_param->pulse_gen_mode;
 
 	dev->is_sysref_provider = init_param->jesd204_sysref_provider;
