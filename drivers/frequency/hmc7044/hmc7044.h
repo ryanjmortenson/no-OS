@@ -29,6 +29,8 @@ struct hmc7044_chan_spec {
 	unsigned int	coarse_delay;
 	unsigned int	fine_delay;
 	unsigned int	out_mux_mode;
+	/* Exclude the channel from SYNC events (0 = sync enabled) */
+	bool		sync_dis;
 };
 
 struct hmc7044_dev {

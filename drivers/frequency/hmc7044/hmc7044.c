@@ -863,7 +863,8 @@ static int32_t hmc7044_setup(struct hmc7044_dev *dev)
 				    (chan->start_up_mode_dynamic_enable ?
 				     HMC7044_START_UP_MODE_DYN_EN : 0) | NO_OS_BIT(4) |
 				    (chan->high_performance_mode_dis ?
-				     0 : HMC7044_HI_PERF_MODE) | HMC7044_SYNC_EN |
+				     0 : HMC7044_HI_PERF_MODE) |
+				    (chan->sync_dis ? 0 : HMC7044_SYNC_EN) |
 				    HMC7044_CH_EN);
 		if (ret)
 			return ret;
@@ -1001,7 +1002,8 @@ static int32_t hmc7043_setup(struct hmc7044_dev *dev)
 			       HMC7044_START_UP_MODE_DYN_EN : 0) |
 			      HMC7044_RB4_EN |
 			      (chan->high_performance_mode_dis ?
-			       0 : HMC7044_HI_PERF_MODE) | HMC7044_SYNC_EN |
+			       0 : HMC7044_HI_PERF_MODE) |
+			      (chan->sync_dis ? 0 : HMC7044_SYNC_EN) |
 			      HMC7044_CH_EN);
 	}
 	no_os_mdelay(10);
@@ -1157,7 +1159,8 @@ static int hmc7044_continuous_chan_sync_enable(struct hmc7044_dev *hmc,
 				     HMC7044_START_UP_MODE_DYN_EN : 0) | NO_OS_BIT(4) |
 				    (chan->high_performance_mode_dis ?
 				     0 : HMC7044_HI_PERF_MODE) |
-				    ((enable || chan->start_up_mode_dynamic_enable) ?
+				    ((!chan->sync_dis &&
+				      (enable || chan->start_up_mode_dynamic_enable)) ?
 				     HMC7044_SYNC_EN : 0) | HMC7044_CH_EN);
 		if (ret < 0)
 			return ret;
@@ -1578,6 +1581,8 @@ int32_t hmc7044_init(struct hmc7044_dev **device,
 			init_param->channels[i].fine_delay;
 		dev->channels[i].out_mux_mode =
 			init_param->channels[i].out_mux_mode;
+		dev->channels[i].sync_dis =
+			init_param->channels[i].sync_dis;
 	}
 
 	ret = jesd204_dev_register(&dev->jdev, &jesd204_hmc7044_init);
