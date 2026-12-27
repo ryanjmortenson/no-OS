@@ -1451,6 +1451,25 @@ static const struct jesd204_dev_data jesd204_hmc7044_init = {
 
 
 /**
+ * Free the exported clock descriptors.
+ * @param dev - The device structure.
+ */
+static void hmc7044_clk_desc_free(struct hmc7044_dev *dev)
+{
+	unsigned int i;
+
+	if (!dev->clk_desc)
+		return;
+
+	for (i = 0; i < HMC7044_NUM_CHAN; i++)
+		if (dev->clk_desc[i])
+			no_os_clk_remove(dev->clk_desc[i]);
+
+	no_os_free(dev->clk_desc);
+	dev->clk_desc = NULL;
+}
+
+/**
  * Initialize the device.
  * @param device - The device structure.
  * @param init_param - The structure that contains the device initial
@@ -1472,6 +1491,15 @@ int32_t hmc7044_init(struct hmc7044_dev **device,
 		"clock_10", "clock_11", "clock_12", "clock_13"
 	};
 
+	if (!device || !init_param)
+		return -EINVAL;
+
+	/* Callers may pass the descriptor to hmc7044_remove() after a failure */
+	*device = NULL;
+
+	if (init_param->num_channels && !init_param->channels)
+		return -EINVAL;
+
 	/* The SYNC polarity must be positive unless CLKIN0 is the SYNC input */
 	if (init_param->sync_polarity_neg_en && !init_param->is_hmc7043 &&
 	    !init_param->clkin0_rfsync_en)
@@ -1479,20 +1507,21 @@ int32_t hmc7044_init(struct hmc7044_dev **device,
 
 	dev = (struct hmc7044_dev *)no_os_calloc(1, sizeof(*dev));
 	if (!dev)
-		return -1;
+		return -ENOMEM;
 
 	ret = no_os_spi_init(&dev->spi_desc, init_param->spi_init);
-	if (ret < 0)
-		return ret;
+	if (ret)
+		goto error_dev;
 
 	if (init_param->export_no_os_clk) {
 		clocks = no_os_calloc(HMC7044_NUM_CHAN, sizeof(struct no_os_clk_desc *));
-		if (!clocks)
-			return -1;
+		if (!clocks) {
+			ret = -ENOMEM;
+			goto error_spi;
+		}
+		dev->clk_desc = clocks;
+
 		for (i = 0; i < HMC7044_NUM_CHAN; i++) {
-			clocks[i] = no_os_calloc(1, sizeof(struct no_os_clk_desc));
-			if (!clocks[i])
-				return -1;
 			/* Initialize clk component */
 			clk_init.name = names[i];
 			clk_init.hw_ch_num = i;
@@ -1501,11 +1530,9 @@ int32_t hmc7044_init(struct hmc7044_dev **device,
 
 			ret = no_os_clk_init(&clocks[i], &clk_init);
 			if (ret)
-				return ret;
+				goto error_clk;
 		}
 	}
-
-	dev->clk_desc = clocks;
 
 	dev->is_hmc7043 = init_param->is_hmc7043;
 
@@ -1579,8 +1606,15 @@ int32_t hmc7044_init(struct hmc7044_dev **device,
 	dev->gpo_ctrl[3] = init_param->gpo_ctrl[3];
 
 	dev->num_channels = init_param->num_channels;
-	dev->channels = (struct hmc7044_chan_spec *)
-			no_os_malloc(sizeof(*dev->channels) * dev->num_channels);
+	if (dev->num_channels) {
+		dev->channels = (struct hmc7044_chan_spec *)
+				no_os_calloc(dev->num_channels,
+					     sizeof(*dev->channels));
+		if (!dev->channels) {
+			ret = -ENOMEM;
+			goto error_clk;
+		}
+	}
 
 	for (i = 0; i < dev->num_channels; i++) {
 		dev->channels[i].num = init_param->channels[i].num;
@@ -1611,17 +1645,38 @@ int32_t hmc7044_init(struct hmc7044_dev **device,
 	}
 
 	ret = jesd204_dev_register(&dev->jdev, &jesd204_hmc7044_init);
-	if (ret < 0)
-		return ret;
+	if (ret)
+		goto error_channels;
 	priv = jesd204_dev_priv(dev->jdev);
+	if (!priv) {
+		ret = -ENOMEM;
+		goto error_jesd204;
+	}
 	priv->hmc = dev;
+
+	if (!dev->is_hmc7043)
+		ret = hmc7044_setup(dev);
+	else
+		ret = hmc7043_setup(dev);
+	if (ret)
+		goto error_jesd204;
 
 	*device = dev;
 
-	if (!dev->is_hmc7043)
-		return hmc7044_setup(dev);
-	else
-		return hmc7043_setup(dev);
+	return 0;
+
+error_jesd204:
+	jesd204_dev_unregister(dev->jdev);
+error_channels:
+	no_os_free(dev->channels);
+error_clk:
+	hmc7044_clk_desc_free(dev);
+error_spi:
+	no_os_spi_remove(dev->spi_desc);
+error_dev:
+	no_os_free(dev);
+
+	return ret;
 }
 
 /**
@@ -1633,6 +1688,11 @@ int32_t hmc7044_remove(struct hmc7044_dev *device)
 {
 	int32_t ret;
 
+	if (!device)
+		return -EINVAL;
+
+	jesd204_dev_unregister(device->jdev);
+	hmc7044_clk_desc_free(device);
 	ret = no_os_spi_remove(device->spi_desc);
 	no_os_free(device->channels);
 	no_os_free(device);
