@@ -1,0 +1,15 @@
+{
+	"version": 7,
+	"configurePresets": [
+		{
+			"name": "generic",
+			"description": "Platform and board supplied from outside the no-OS tree",
+			"generator": "Ninja",
+			"cacheVariables": {
+				"BOARD": "generic",
+				"PLATFORM": "generic",
+				"BOARD_CONFIG_FILE": "generic_defconfig"
+			}
+		}
+	]
+}

@@ -272,6 +272,42 @@ Use the :doc:`troubleshooting` guide when a stage misbehaves — the "interface
 enabled but backend missing" and "stale build" entries are common during
 bring-up.
 
+Keeping a platform outside the tree
+===================================
+
+A platform or board that cannot be contributed, such as proprietary hardware,
+can stay in its own directory. Select ``PLATFORM=generic`` and pass its location
+and configuration on the command line, using absolute paths:
+
+.. code-block:: bash
+
+   cmake -S no-OS -B build -G Ninja -DPLATFORM=generic \
+         -DNO_OS_LIBRARY_TYPE=STATIC \
+         -DNO_OS_PLATFORM_DIR=/path/to/myboard \
+         -DNO_OS_DEFCONFIG=/path/to/myboard/board.config \
+         -DNO_OS_KCONFIG="FREQUENCY=y;FREQUENCY_HMC7044=y"
+   cmake --build build --target no-os
+
+* ``NO_OS_PLATFORM_DIR`` holds a ``CMakeLists.txt`` that adds the platform
+  sources to the library:
+
+  .. code-block:: cmake
+
+     target_sources(no-os PRIVATE
+         ${CMAKE_CURRENT_SOURCE_DIR}/delay.c
+         ${CMAKE_CURRENT_SOURCE_DIR}/my_spi.c)
+
+  The platform must provide at least ``no_os_udelay()`` and ``no_os_mdelay()``.
+* To cross-compile, add a ``toolchain.cmake`` to that directory or pass
+  ``CMAKE_TOOLCHAIN_FILE``, which takes precedence.
+* ``NO_OS_DEFCONFIG`` and ``NO_OS_KCONFIG`` are applied after the in-tree
+  defconfigs and work with every platform.
+* ``VENV_PYTHON_EXE`` selects an existing Python that has the packages from
+  ``tools/scripts/requirements.txt``, for builds without network access.
+
+The generic platform builds the library only; the example projects need one of
+the in-tree platforms.
+
 Checklist
 =========
 

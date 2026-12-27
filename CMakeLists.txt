@@ -18,6 +18,27 @@ include(FirmwareBlob)
 no_os_require(PLATFORM
     "PLATFORM is not set. Select a board via a CMake preset (cmake --preset <board>) or pass it explicitly, e.g. -DPLATFORM=maxim.")
 
+# PLATFORM=generic takes the platform code from outside the no-OS tree.
+# NO_OS_PLATFORM_DIR is a directory with a CMakeLists.txt that adds the platform
+# sources and, optionally, a toolchain.cmake.
+if(PLATFORM STREQUAL "generic" AND NOT BOARD_CONFIG_FILE)
+    set(BOARD_CONFIG_FILE "generic_defconfig")
+endif()
+if(NO_OS_PLATFORM_DIR)
+    if(NOT PLATFORM STREQUAL "generic")
+        message(FATAL_ERROR "NO_OS_PLATFORM_DIR requires PLATFORM=generic.")
+    endif()
+    if(NOT IS_ABSOLUTE "${NO_OS_PLATFORM_DIR}" OR
+       NOT EXISTS "${NO_OS_PLATFORM_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR
+            "NO_OS_PLATFORM_DIR must be the absolute path of a directory "
+            "with a CMakeLists.txt: ${NO_OS_PLATFORM_DIR}")
+    endif()
+    if(NOT CMAKE_TOOLCHAIN_FILE AND EXISTS "${NO_OS_PLATFORM_DIR}/toolchain.cmake")
+        set(CMAKE_TOOLCHAIN_FILE "${NO_OS_PLATFORM_DIR}/toolchain.cmake")
+    endif()
+endif()
+
 # Check whether the build was started from the No-OS root or the library was included as a module
 cmake_path(COMPARE ${CMAKE_SOURCE_DIR} EQUAL ${CMAKE_CURRENT_SOURCE_DIR} NATIVE_BUILD)
 

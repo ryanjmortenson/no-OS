@@ -1,0 +1,9 @@
+config GENERIC
+	bool "Generic (external) platform"
+	default n
+	help
+	  Build no-OS without any in-tree platform driver.
+
+	  The platform code (delay, SPI, GPIO, ...) is supplied from outside
+	  the no-OS tree, either through NO_OS_PLATFORM_DIR or by the
+	  application that links the library.
