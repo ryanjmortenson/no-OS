@@ -1426,6 +1426,7 @@ static int hmc7044_jesd204_link_pre_setup(struct jesd204_dev *jdev,
 
 static const struct jesd204_dev_data jesd204_hmc7044_init = {
 	.sysref_cb = hmc7044_jesd204_sysref,
+	.sizeof_priv = sizeof(struct hmc7044_jesd204_priv),
 	.state_ops = {
 		[JESD204_OP_LINK_SUPPORTED] = {
 			.per_link = hmc7044_jesd204_link_supported,
