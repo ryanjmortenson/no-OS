@@ -313,6 +313,44 @@ if (DEFINED PROJECT_DEFCONFIG)
   list(APPEND GENERATE_CONFIG_ARGS ${PROJECT_DEFCONFIG_PATH})
 endif()
 
+# Configuration kept outside the no-OS tree. It goes last so that it overrides
+# the in-tree files.
+#   NO_OS_DEFCONFIG  list of extra defconfig files (absolute paths)
+#   NO_OS_KCONFIG    list of options, e.g. -DNO_OS_KCONFIG="SPI=y;GPIO=y"
+if(NO_OS_DEFCONFIG OR NO_OS_KCONFIG OR EXISTS "${CMAKE_CURRENT_BINARY_DIR}/build/external.stamp")
+  set(_ext_stamp "")
+  foreach(_file IN LISTS NO_OS_DEFCONFIG)
+    if(NOT IS_ABSOLUTE "${_file}" OR NOT EXISTS "${_file}")
+      message(FATAL_ERROR
+        "NO_OS_DEFCONFIG must list existing files, as absolute paths: ${_file}")
+    endif()
+    file(SHA256 "${_file}" _hash)
+    string(APPEND _ext_stamp "${_file} ${_hash}\n")
+    list(APPEND GENERATE_CONFIG_ARGS "${_file}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_file}")
+  endforeach()
+
+  if(NO_OS_KCONFIG)
+    list(TRANSFORM NO_OS_KCONFIG PREPEND "CONFIG_" OUTPUT_VARIABLE _ext_lines)
+    list(JOIN _ext_lines "\n" _ext_lines)
+    set(_ext_defconfig "${CMAKE_CURRENT_BINARY_DIR}/build/cmdline_defconfig")
+    file(CONFIGURE OUTPUT "${_ext_defconfig}" CONTENT "${_ext_lines}\n" @ONLY)
+    list(APPEND GENERATE_CONFIG_ARGS "${_ext_defconfig}")
+    string(APPEND _ext_stamp "${_ext_lines}\n")
+  endif()
+
+  # Defconfigs are merged into the existing config, so start over when these
+  # inputs change; otherwise a removed option would stay enabled.
+  set(_ext_old "")
+  if(EXISTS "${CMAKE_CURRENT_BINARY_DIR}/build/external.stamp")
+    file(READ "${CMAKE_CURRENT_BINARY_DIR}/build/external.stamp" _ext_old)
+  endif()
+  if(NOT _ext_stamp STREQUAL _ext_old)
+    file(REMOVE "${CONFIG_FILE}")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/build/external.stamp" "${_ext_stamp}")
+  endif()
+endif()
+
 target_compile_options(no-os PRIVATE -Wall)
 target_link_options(no-os PRIVATE -Wl,--gc-sections)
 
@@ -391,6 +429,17 @@ add_custom_command(
 )
 
 include(${KCONFIG_VARS_FILE})
+
+# Kconfig drops an option with an unmet dependency without an error.
+foreach(_opt IN LISTS NO_OS_KCONFIG)
+  if(_opt MATCHES "^([A-Za-z0-9_]+)=y$")
+    set(_name "${CMAKE_MATCH_1}")
+    if(NOT CONFIG_${_name})
+      message(FATAL_ERROR
+        "NO_OS_KCONFIG: ${_name}=y was not applied (unknown option or unmet dependency).")
+    endif()
+  endif()
+endforeach()
 
 if(NATIVE_BUILD)
     add_subdirectory(projects)
