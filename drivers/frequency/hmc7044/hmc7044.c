@@ -295,17 +295,23 @@ int32_t hmc7044_read(struct hmc7044_dev *dev, uint16_t reg, uint8_t *val)
 	return 0;
 }
 
-static void hmc7044_read_write_check(struct hmc7044_dev *dev)
+static int hmc7044_read_write_check(struct hmc7044_dev *dev)
 {
-	uint8_t val;
+	uint8_t val = 0;
+	int ret;
 
-	hmc7044_write(dev, HMC7044_REG_SCRATCHPAD, 0xAD);
-	hmc7044_read(dev, HMC7044_REG_SCRATCHPAD, &val);
+	ret = hmc7044_write(dev, HMC7044_REG_SCRATCHPAD, 0xAD);
+	if (ret)
+		return ret;
 
-	dev->read_write_confirmed = (val == 0xAD);
+	/* The driver can work without SPI read support, so only warn */
+	ret = hmc7044_read(dev, HMC7044_REG_SCRATCHPAD, &val);
+	dev->read_write_confirmed = (!ret && val == 0xAD);
 
 	if (!dev->read_write_confirmed)
 		pr_warning("Read/Write check failed (0x%X)\n", val);
+
+	return 0;
 }
 
 static int hmc7044_toggle_bit(struct hmc7044_dev *dev,
@@ -530,6 +536,10 @@ static int32_t hmc7044_setup(struct hmc7044_dev *dev)
 	vcxo_freq = dev->vcxo_freq / 1000;
 	pll2_freq = dev->pll2_freq / 1000;
 
+	/* The PLL calculations below divide by zero if either is not set */
+	if (!dev->clkin1_vcoin_en && (!vcxo_freq || !dev->pll1_loop_bw))
+		return -EINVAL;
+
 	lcm_freq = vcxo_freq;
 	for (i = 0; i < NO_OS_ARRAY_SIZE(clkin_freq); i++) {
 		if (dev->clkin_freq_ccf[i])
@@ -624,7 +634,9 @@ static int32_t hmc7044_setup(struct hmc7044_dev *dev)
 	if (ret)
 		return ret;
 
-	hmc7044_read_write_check(dev);
+	ret = hmc7044_read_write_check(dev);
+	if (ret)
+		return ret;
 
 	/* Disable all channels */
 	for (i = 0; i < HMC7044_NUM_CHAN; i++) {
@@ -742,6 +754,8 @@ static int32_t hmc7044_setup(struct hmc7044_dev *dev)
 	/* Set the lock detect timer threshold */
 	ret = hmc7044_write(dev, HMC7044_REG_PLL1_LOCK_DETECT,
 			    HMC7044_LOCK_DETECT_TIMER(pll1_lock_detect));
+	if (ret)
+		return ret;
 
 	/* Set the LCM */
 	for (i = 0; i < NO_OS_ARRAY_SIZE(clkin_freq); i++) {
@@ -924,6 +938,7 @@ static int32_t hmc7043_setup(struct hmc7044_dev *dev)
 {
 	struct hmc7044_chan_spec *chan;
 	uint32_t i;
+	int ret;
 
 	if (dev->clkin_freq_ccf[0])
 		dev->pll2_freq = dev->clkin_freq_ccf[0];
@@ -932,62 +947,97 @@ static int32_t hmc7043_setup(struct hmc7044_dev *dev)
 
 	if (!dev->pll2_freq) {
 		printf("%s: Failed to get valid parent rate\n", __func__);
-		return -1;
+		return -EINVAL;
 	}
 
 	/* Resets all registers to default values */
-	hmc7044_write(dev, HMC7044_REG_SOFT_RESET, HMC7044_SOFT_RESET);
+	ret = hmc7044_write(dev, HMC7044_REG_SOFT_RESET, HMC7044_SOFT_RESET);
+	if (ret)
+		return ret;
 	no_os_mdelay(10);
-	hmc7044_write(dev, HMC7044_REG_SOFT_RESET, 0);
+	ret = hmc7044_write(dev, HMC7044_REG_SOFT_RESET, 0);
+	if (ret)
+		return ret;
 	no_os_mdelay(10);
 
-	hmc7044_read_write_check(dev);
+	ret = hmc7044_read_write_check(dev);
+	if (ret)
+		return ret;
 
 	/* Load the configuration updates (provided by Analog Devices) */
-	hmc7044_write(dev, HMC7044_REG_CLK_OUT_DRV_LOW_PW, 0x4d);
-	hmc7044_write(dev, HMC7044_REG_CLK_OUT_DRV_HIGH_PW, 0xdf);
+	ret = hmc7044_write(dev, HMC7044_REG_CLK_OUT_DRV_LOW_PW, 0x4d);
+	if (ret)
+		return ret;
+	ret = hmc7044_write(dev, HMC7044_REG_CLK_OUT_DRV_HIGH_PW, 0xdf);
+	if (ret)
+		return ret;
 
 	/* Disable all channels */
-	for (i = 0; i < HMC7044_NUM_CHAN; i++)
-		hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_0(i), 0);
+	for (i = 0; i < HMC7044_NUM_CHAN; i++) {
+		ret = hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_0(i), 0);
+		if (ret)
+			return ret;
+	}
 
-	if (dev->pll2_freq < 1000000000U)
-		hmc7044_write(dev, HMC7044_CLK_INPUT_CTRL,
-			      HMC7044_LOW_FREQ_INPUT_MODE);
+	if (dev->pll2_freq < 1000000000U) {
+		ret = hmc7044_write(dev, HMC7044_CLK_INPUT_CTRL,
+				    HMC7044_LOW_FREQ_INPUT_MODE);
+		if (ret)
+			return ret;
+	}
 
-	hmc7044_write(dev, HMC7044_REG_EN_CTRL_0,
-		      (dev->rf_reseeder_en ? HMC7044_RF_RESEEDER_EN : 0) |
-		      HMC7044_SYSREF_TIMER_EN);
+	ret = hmc7044_write(dev, HMC7044_REG_EN_CTRL_0,
+			    (dev->rf_reseeder_en ? HMC7044_RF_RESEEDER_EN : 0) |
+			    HMC7044_SYSREF_TIMER_EN);
+	if (ret)
+		return ret;
 
 	/* Keep the reset value (0x04) of the other SYNC bits */
-	if (dev->sync_polarity_neg_en)
-		hmc7044_write(dev, HMC7044_REG_SYNC,
-			      HMC7044_SYNC_RETIME | HMC7044_SYNC_POLARITY);
+	if (dev->sync_polarity_neg_en) {
+		ret = hmc7044_write(dev, HMC7044_REG_SYNC,
+				    HMC7044_SYNC_RETIME | HMC7044_SYNC_POLARITY);
+		if (ret)
+			return ret;
+	}
 
 	/* Program the SYSREF timer */
 
 	/* Set the divide ratio */
-	hmc7044_write(dev, HMC7044_REG_SYSREF_TIMER_LSB,
-		      HMC7044_SYSREF_TIMER_LSB(dev->sysref_timer_div));
-	hmc7044_write(dev, HMC7044_REG_SYSREF_TIMER_MSB,
-		      HMC7044_SYSREF_TIMER_MSB(dev->sysref_timer_div));
+	ret = hmc7044_write(dev, HMC7044_REG_SYSREF_TIMER_LSB,
+			    HMC7044_SYSREF_TIMER_LSB(dev->sysref_timer_div));
+	if (ret)
+		return ret;
+	ret = hmc7044_write(dev, HMC7044_REG_SYSREF_TIMER_MSB,
+			    HMC7044_SYSREF_TIMER_MSB(dev->sysref_timer_div));
+	if (ret)
+		return ret;
 
 	/* Set the pulse generator mode configuration */
-	hmc7044_write(dev, HMC7044_REG_PULSE_GEN,
-		      HMC7044_PULSE_GEN_MODE(dev->pulse_gen_mode));
+	ret = hmc7044_write(dev, HMC7044_REG_PULSE_GEN,
+			    HMC7044_PULSE_GEN_MODE(dev->pulse_gen_mode));
+	if (ret)
+		return ret;
 
 	/* Enable the input buffers */
-	hmc7044_write(dev, HMC7044_REG_CLKIN0_BUF_CTRL,
-		      dev->in_buf_mode[0]);
-	hmc7044_write(dev, HMC7044_REG_CLKIN1_BUF_CTRL,
-		      dev->in_buf_mode[1]);
+	ret = hmc7044_write(dev, HMC7044_REG_CLKIN0_BUF_CTRL,
+			    dev->in_buf_mode[0]);
+	if (ret)
+		return ret;
+	ret = hmc7044_write(dev, HMC7044_REG_CLKIN1_BUF_CTRL,
+			    dev->in_buf_mode[1]);
+	if (ret)
+		return ret;
 
 	/* Set GPIOs */
-	hmc7044_write(dev, HMC7044_REG_GPI_CTRL(0),
-		      dev->gpi_ctrl[0]);
+	ret = hmc7044_write(dev, HMC7044_REG_GPI_CTRL(0),
+			    dev->gpi_ctrl[0]);
+	if (ret)
+		return ret;
 
-	hmc7044_write(dev, HMC7044_REG_GPO_CTRL(0),
-		      dev->gpo_ctrl[0]);
+	ret = hmc7044_write(dev, HMC7044_REG_GPO_CTRL(0),
+			    dev->gpo_ctrl[0]);
+	if (ret)
+		return ret;
 
 	/* Program the output channels */
 	for (i = 0; i < dev->num_channels; i++) {
@@ -996,44 +1046,62 @@ static int32_t hmc7043_setup(struct hmc7044_dev *dev)
 		if (chan->num >= HMC7044_NUM_CHAN || chan->disable)
 			continue;
 
-		hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_1(chan->num),
-			      HMC7044_DIV_LSB(chan->divider));
-		hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_2(chan->num),
-			      HMC7044_DIV_MSB(chan->divider));
-		hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_8(chan->num),
-			      HMC7044_DRIVER_MODE(chan->driver_mode) |
-			      HMC7044_DRIVER_Z_MODE(chan->driver_impedance) |
-			      (chan->dynamic_driver_enable ?
-			       HMC7044_DYN_DRIVER_EN : 0) |
-			      (chan->force_mute_enable ?
-			       HMC7044_FORCE_MUTE_EN : 0));
+		ret = hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_1(chan->num),
+				    HMC7044_DIV_LSB(chan->divider));
+		if (ret)
+			return ret;
+		ret = hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_2(chan->num),
+				    HMC7044_DIV_MSB(chan->divider));
+		if (ret)
+			return ret;
+		ret = hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_8(chan->num),
+				    HMC7044_DRIVER_MODE(chan->driver_mode) |
+				    HMC7044_DRIVER_Z_MODE(chan->driver_impedance) |
+				    (chan->dynamic_driver_enable ?
+				     HMC7044_DYN_DRIVER_EN : 0) |
+				    (chan->force_mute_enable ?
+				     HMC7044_FORCE_MUTE_EN : 0));
+		if (ret)
+			return ret;
 
-		hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_3(chan->num),
-			      chan->fine_delay & 0x1F);
-		hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_4(chan->num),
-			      chan->coarse_delay & 0x1F);
-		hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_7(chan->num),
-			      chan->out_mux_mode & 0x3);
+		ret = hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_3(chan->num),
+				    chan->fine_delay & 0x1F);
+		if (ret)
+			return ret;
+		ret = hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_4(chan->num),
+				    chan->coarse_delay & 0x1F);
+		if (ret)
+			return ret;
+		ret = hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_7(chan->num),
+				    chan->out_mux_mode & 0x3);
+		if (ret)
+			return ret;
 
-		hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_0(chan->num),
-			      (chan->start_up_mode_dynamic_enable ?
-			       HMC7044_START_UP_MODE_DYN_EN : 0) |
-			      HMC7044_RB4_EN |
-			      (chan->high_performance_mode_dis ?
-			       0 : HMC7044_HI_PERF_MODE) |
-			      (chan->sync_dis ? 0 : HMC7044_SYNC_EN) |
-			      HMC7044_CH_EN);
+		ret = hmc7044_write(dev, HMC7044_REG_CH_OUT_CRTL_0(chan->num),
+				    (chan->start_up_mode_dynamic_enable ?
+				     HMC7044_START_UP_MODE_DYN_EN : 0) |
+				    HMC7044_RB4_EN |
+				    (chan->high_performance_mode_dis ?
+				     0 : HMC7044_HI_PERF_MODE) |
+				    (chan->sync_dis ? 0 : HMC7044_SYNC_EN) |
+				    HMC7044_CH_EN);
+		if (ret)
+			return ret;
 	}
 	no_os_mdelay(10);
 
 
 	/* Do a restart to reset the system and initiate calibration */
-	hmc7044_write(dev, HMC7044_REG_REQ_MODE_0,
-		      HMC7044_RESTART_DIV_FSM);
+	ret = hmc7044_write(dev, HMC7044_REG_REQ_MODE_0,
+			    HMC7044_RESTART_DIV_FSM);
+	if (ret)
+		return ret;
 	no_os_mdelay(1);
-	hmc7044_write(dev, HMC7044_REG_REQ_MODE_0,
-		      (dev->high_performance_mode_clock_dist_en ?
-		       HMC7044_HIGH_PERF_DISTRIB_PATH : 0));
+	ret = hmc7044_write(dev, HMC7044_REG_REQ_MODE_0,
+			    (dev->high_performance_mode_clock_dist_en ?
+			     HMC7044_HIGH_PERF_DISTRIB_PATH : 0));
+	if (ret)
+		return ret;
 	no_os_mdelay(1);
 
 	return 0;
